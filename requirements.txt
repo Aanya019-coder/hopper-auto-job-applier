@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+httpx
+pypdf
+anthropic
+python-multipart
+python-dotenv
+playwright

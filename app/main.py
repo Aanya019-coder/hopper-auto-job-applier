@@ -1,0 +1,128 @@
+import asyncio, hashlib, json, os
+from typing import Optional
+from dotenv import load_dotenv
+load_dotenv()
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from . import applier, db, jobs, llm, matching, yc, autopilot
+
+db.init()
+app = FastAPI(title="Hopper")
+RESUME = "data/resume.pdf"
+
+class Chat(BaseModel): message: str
+class Apply(BaseModel): job_id: int; mode: str = "review"
+class Post(BaseModel): text: str
+class Edit(BaseModel): subject: Optional[str] = None; body: Optional[str] = None; status: Optional[str] = None
+
+def profile():
+    r = db.q("SELECT data FROM profile WHERE id=1")
+    return json.loads(r[0]["data"]) if r else {}
+
+@app.get("/")
+def index(): return FileResponse("frontend/index.html")
+
+@app.post("/api/resume")
+async def resume(file: UploadFile = File(...)):
+    from pypdf import PdfReader
+    open(RESUME, "wb").write(await file.read())
+    try:
+        text = "\n".join(p.extract_text() or "" for p in PdfReader(RESUME).pages)
+    except Exception:
+        raise HTTPException(400, "Could not read this PDF")
+    if len(text.strip()) < 50: raise HTTPException(400, "No text found in this PDF. Upload a text-based resume.")
+    p = llm.extract_profile(text)
+    db.run("INSERT INTO profile(id,data,resume_path) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, resume_path=excluded.resume_path",
+           (json.dumps(p), RESUME))
+    return p
+
+@app.get("/api/profile")
+def get_profile(): return profile()
+
+@app.put("/api/profile")
+def put_profile(p: dict):
+    db.run("INSERT INTO profile(id,data,resume_path) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+           (json.dumps(p), RESUME if os.path.exists(RESUME) else None))
+    return p
+
+@app.post("/api/jobs/refresh")
+async def refresh():
+    fetched = await jobs.fetch_all()
+    return {"fetched": len(fetched), "new": jobs.upsert(fetched)}
+
+@app.get("/api/jobs")
+def list_jobs(q: str = "", location: str = "", yc_only: bool = False):
+    return matching.search(q, location or None, 30, profile().get("skills"), yc_only)
+
+@app.post("/api/posts")
+def add_post(p: Post):
+    norm = " ".join((p.text or "").split()).lower()
+    ext_id = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
+    existing = db.q("SELECT id, company, title, location, apply_email FROM jobs WHERE source='post' AND ext_id=?", (ext_id,))
+    if existing:
+        row = existing[0]
+        return {"job_id": row["id"], "duplicate": True, "company": row["company"],
+                "title": row["title"], "location": row["location"], "apply_email": row["apply_email"]}
+    d = llm.extract_post(p.text)
+    jid = db.run("INSERT INTO jobs(source,ext_id,company,title,location,url,description,apply_email) VALUES('post',?,?,?,?,?,?,?)",
+                 (ext_id, d.get("company") or "Unknown", d.get("title") or "Role",
+                  d.get("location") or "", "", d.get("description") or p.text, d.get("apply_email")))
+    return {"job_id": jid, "duplicate": False, **d}
+
+@app.post("/api/contacts")
+def add_contacts(body: dict):
+    """CSV lines: email,name,company,role. Name is stored in `location` for greeting."""
+    n = 0
+    for line in (body.get("csv") or "").splitlines():
+        parts = [x.strip() for x in line.split(",")] + ["", "", ""]
+        if "@" not in parts[0]: continue
+        db.run("INSERT OR IGNORE INTO jobs(source,ext_id,company,title,location,url,description,apply_email) VALUES('contact',?,?,?,?,?,?,?)",
+               (parts[0].lower(), parts[2] or parts[0].split("@")[-1], parts[3] or "Internship", parts[1], "",
+                f"Outreach to {parts[1]} at {parts[2]}", parts[0].lower())); n += 1
+    return {"queued": n}
+
+@app.post("/api/chat")
+def chat(c: Chat):
+    hist = db.q("SELECT role, content FROM messages ORDER BY id DESC LIMIT 10")[::-1]
+    reply, cards = llm.chat(c.message, hist, profile())
+    db.run("INSERT INTO messages(role,content) VALUES('user',?)", (c.message,))
+    db.run("INSERT INTO messages(role,content) VALUES('assistant',?)", (reply,))
+    return {"reply": reply, "jobs": cards}
+
+@app.post("/api/apply")
+def apply(a: Apply): return applier.apply(a.job_id, a.mode)
+
+@app.post("/api/applications/{app_id}/send")
+def send(app_id: int, e: Optional[Edit] = None):
+    if e: applier.update(app_id, e.subject, e.body)
+    return applier.send(app_id)
+
+@app.patch("/api/applications/{app_id}")
+def patch(app_id: int, e: Edit):
+    applier.update(app_id, e.subject, e.body, e.status); return {"ok": True}
+
+@app.get("/api/applications")
+def apps(): return applier.listing()
+
+@app.post("/api/yc/refresh")
+async def yc_refresh(limit: int = 200):
+    if not yc.status["running"]:
+        asyncio.create_task(yc.refresh(limit))
+    return yc.status
+
+@app.get("/api/yc/status")
+def yc_status(): return yc.status
+
+@app.on_event("startup")
+async def _resume_autopilot():
+    if autopilot.cfg()["enabled"]: autopilot.start()
+
+@app.get("/api/autopilot")
+def ap_get(): return {**autopilot.cfg(), "running": autopilot.state["running"], "log": autopilot.state["log"], "today": autopilot.today()}
+
+@app.post("/api/autopilot")
+def ap_set(body: dict):
+    c = {**autopilot.cfg(), **body}; autopilot.save(c)
+    autopilot.start() if c["enabled"] else autopilot.stop()
+    return ap_get()

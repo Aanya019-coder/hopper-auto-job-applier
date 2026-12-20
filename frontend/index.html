@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hopper: your job hunter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--panel:#fff;--ink:#101828;--mute:#667085;--line:#d9e0e8;--brand:#2f4bff;--ok:#12b76a;--warn:#dc6803;
+--head:"Bricolage Grotesque",system-ui,sans-serif;--body:"Public Sans",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1220;--panel:#151c2e;--ink:#eef2f8;--mute:#9aa6bd;--line:#26304a;--brand:#7d90ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--body)}
+h1,h2,h3{font-family:var(--head);margin:0}
+.app{display:grid;grid-template-columns:320px 1fr;height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:20px;overflow:auto;display:flex;flex-direction:column;gap:18px}
+main{display:flex;flex-direction:column;min-width:0}
+nav{display:flex;gap:4px;padding:12px 20px 0;border-bottom:1px solid var(--line);background:var(--panel)}
+nav button{border:0;background:none;color:var(--mute);font:600 14px var(--body);padding:10px 14px;border-bottom:2px solid transparent;cursor:pointer}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--brand)}
+.view{flex:1;overflow:auto;padding:20px;display:none}.view.on{display:block}
+#chatview.on{display:flex;flex-direction:column}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-bottom:12px}
+.msg{max-width:640px;padding:10px 14px;border-radius:14px;white-space:pre-wrap}
+.me{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:4px}
+.bot{align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
+form.send{display:flex;gap:8px;padding-top:8px}
+input,textarea,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%}
+button.b{font:600 14px var(--body);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 12px;cursor:pointer}
+button.p{background:var(--brand);border-color:var(--brand);color:#fff}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.jobs{display:grid;gap:10px;align-self:stretch;max-width:760px}
+.job{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:6px}
+.job h3{font-size:16px}.meta{color:var(--mute);font-size:13px}
+.bar{height:4px;background:var(--line);border-radius:2px}.bar i{display:block;height:100%;background:var(--ok);border-radius:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--mute);font-weight:600}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(620px,94vw);padding:20px}
+dialog::backdrop{background:#0008}label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+small{color:var(--mute)}
+@media(max-width:800px){.app{grid-template-columns:1fr;height:auto}aside{border:0;border-bottom:1px solid var(--line)}main{height:90vh}}
+</style></head><body>
+<div class="app">
+<aside>
+ <h1>Hopper</h1>
+ <section>
+  <h3>Your resume</h3>
+  <p><small id="pstate">No resume yet. Upload a text-based PDF.</small></p>
+  <input type="file" id="resume" accept="application/pdf" aria-label="Upload resume PDF">
+ </section>
+ <section id="pform" hidden>
+  <h3>Profile</h3>
+  <label for="f_name">Name</label><input id="f_name">
+  <label for="f_phone">Phone</label><input id="f_phone">
+  <label for="f_linkedin">LinkedIn URL</label><input id="f_linkedin">
+  <label for="f_github">GitHub URL</label><input id="f_github">
+  <label for="f_loc">Current city</label><input id="f_loc">
+  <label for="f_uni">University</label><input id="f_uni">
+  <label for="f_auth">Authorized to work in the country you apply to?</label><select id="f_auth"><option value="">Ask me</option><option>Yes</option><option>No</option></select>
+  <label for="f_spons">Need visa sponsorship?</label><select id="f_spons"><option value="">Ask me</option><option>Yes</option><option>No</option></select>
+  <label for="f_cities">Cities you want (comma separated)</label><input id="f_cities">
+  <label for="f_roles">Roles you want</label><input id="f_roles">
+  <label for="f_skills">Skills</label><textarea id="f_skills" rows="2"></textarea>
+  <label for="f_summary">Summary</label><textarea id="f_summary" rows="3"></textarea>
+  <p><button class="b" id="psave">Save profile</button></p>
+ </section>
+ <section>
+  <h3>Autopilot</h3>
+  <label for="a_q">Roles to apply for</label><input id="a_q" value="intern">
+  <label for="a_loc">Cities (comma separated, blank = anywhere)</label><input id="a_loc" placeholder="Bengaluru, Remote">
+  <label for="a_lim">Applications per day</label><input id="a_lim" type="number" value="40">
+  <label for="a_min">Minimum match %</label><input id="a_min" type="number" value="30">
+  <label><input type="checkbox" id="a_yc" style="width:auto"> YC startups only</label>
+  <p><button class="b p" id="a_btn">Start autopilot</button> <small id="a_state"></small></p>
+  <label for="a_csv">Email contacts (one per line: email, name, company, role)</label>
+  <textarea id="a_csv" rows="3" placeholder="priya@startup.com, Priya, Startup, SWE Intern"></textarea>
+  <p><button class="b" id="a_csvbtn">Queue emails</button> <small id="a_csvs"></small></p>
+  <pre id="a_log" style="font-size:12px;white-space:pre-wrap;max-height:160px;overflow:auto;color:var(--mute);margin:0"></pre>
+ </section>
+ <section>
+  <h3>Jobs</h3>
+  <p><button class="b" id="refresh">Refresh jobs</button> <small id="rstate"></small></p>
+  <p><button class="b" id="ycbtn">Find YC startup jobs</button> <small id="ystate"></small></p>
+  <label for="post">Paste a hiring post</label>
+  <textarea id="post" rows="4" placeholder="Paste a LinkedIn or WhatsApp hiring post with a contact email"></textarea>
+  <p><button class="b" id="addpost">Add post</button></p>
+ </section>
+</aside>
+<main>
+ <nav role="tablist"><button role="tab" aria-selected="true" data-v="chatview">Chat</button><button role="tab" aria-selected="false" data-v="trackview">Applications</button></nav>
+ <div class="view on" id="chatview">
+  <div id="log"><div class="msg bot">Tell me what you're looking for, like "remote python internships" or "anything in Bengaluru".</div></div>
+  <form class="send" id="sendf"><input id="msg" placeholder="Ask for jobs in your own words" autocomplete="off" aria-label="Message"><button class="b p">Send</button></form>
+ </div>
+ <div class="view" id="trackview"><table><thead><tr><th>Role</th><th>Company</th><th>Status</th><th></th></tr></thead><tbody id="tbody"></tbody></table><p id="empty"><small>Nothing applied yet. Find a role in Chat and tap Apply with me.</small></p></div>
+</main></div>
+<dialog id="dlg"><h3>Review before sending</h3><p><small id="dnote"></small></p>
+ <label for="d_sub">Subject</label><input id="d_sub"><label for="d_body">Message</label><textarea id="d_body" rows="10"></textarea>
+ <p class="row"><button class="b p" id="d_send">Send application</button><button class="b" id="d_close">Close</button></p></dialog>
+<script>
+const $=s=>document.querySelector(s), esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(p,o={}){const f=o.body instanceof FormData;const r=await fetch("/api"+p,{method:o.method||"GET",headers:o.body&&!f?{"Content-Type":"application/json"}:{},body:o.body&&!f?JSON.stringify(o.body):o.body});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.statusText);return j}
+const list=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
+function fillProfile(p){if(!p||!p.name&&!p.skills)return;$("#pform").hidden=false;$("#pstate").textContent="Resume read. Check your details below.";
+ $("#f_name").value=p.name||"";$("#f_phone").value=p.phone||"";$("#f_linkedin").value=p.linkedin||"";$("#f_github").value=p.github||"";$("#f_loc").value=p.location||"";$("#f_uni").value=p.university||"";$("#f_auth").value=p.authorized||"";$("#f_spons").value=p.sponsorship||"";$("#f_cities").value=(p.cities||[]).join(", ");$("#f_roles").value=(p.roles||[]).join(", ");$("#f_skills").value=(p.skills||[]).join(", ");$("#f_summary").value=p.summary||"";window._p=p}
+$("#resume").onchange=async e=>{const fd=new FormData();fd.append("file",e.target.files[0]);$("#pstate").textContent="Reading resume...";
+ try{fillProfile(await api("/resume",{method:"POST",body:fd}))}catch(x){$("#pstate").textContent=x.message}};
+$("#psave").onclick=async()=>{const p={...(window._p||{}),name:$("#f_name").value,phone:$("#f_phone").value,linkedin:$("#f_linkedin").value,github:$("#f_github").value,location:$("#f_loc").value,university:$("#f_uni").value,authorized:$("#f_auth").value,sponsorship:$("#f_spons").value,cities:list($("#f_cities").value),roles:list($("#f_roles").value),skills:list($("#f_skills").value),summary:$("#f_summary").value};
+ window._p=await api("/profile",{method:"PUT",body:p});$("#psave").textContent="Saved";setTimeout(()=>$("#psave").textContent="Save profile",1200)};
+$("#refresh").onclick=async()=>{$("#rstate").textContent="Fetching...";try{const r=await api("/jobs/refresh",{method:"POST"});$("#rstate").textContent=`${r.new} new of ${r.fetched} fetched`}catch(x){$("#rstate").textContent=x.message}};
+$("#ycbtn").onclick=async()=>{$("#ycbtn").disabled=true;let s=await api("/yc/refresh",{method:"POST"});
+ while(true){$("#ystate").textContent=s.error?s.error:`${s.stage} ${s.total?s.done+"/"+s.total:""} (${s.new_jobs} new)`;if(!s.running)break;await new Promise(r=>setTimeout(r,2000));s=await api("/yc/status")}
+ $("#ycbtn").disabled=false};
+$("#addpost").onclick=async()=>{const t=$("#post").value.trim();if(!t)return;try{const r=await api("/posts",{method:"POST",body:{text:t}});$("#post").value="";bot(`Added "${r.title}" at ${r.company}.${r.apply_email?"":" No email found, so I can only prepare your note."}`)}catch(x){bot(x.message)}};
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x===b));
+ document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id===b.dataset.v));if(b.dataset.v==="trackview")loadApps()});
+function add(cls,html){const d=document.createElement("div");d.className=cls;d.innerHTML=html;$("#log").append(d);d.scrollIntoView({block:"end"});return d}
+const bot=t=>add("msg bot",esc(t));
+function cards(js){if(!js.length)return;const w=add("jobs","");js.forEach(j=>{w.insertAdjacentHTML("beforeend",`<div class="job"><h3>${esc(j.title)}</h3>
+ <div class="meta">${esc(j.company)}${j.location?" - "+esc(j.location):""}</div><div class="bar" title="Match"><i style="width:${+j.match||0}%"></i></div>
+ <div class="row"><span class="tag">${+j.match||0}% match</span>${(j.source||"").startsWith("yc")?'<span class="tag" style="background:#ff6600;color:#fff;border-color:#ff6600">YC</span>':""}<span class="tag">${j.has_email?"Applies by email":"Apply via link"}</span></div>
+ <div class="row"><button class="b p" data-a="auto" data-id="${+j.id}">Apply for me</button><button class="b" data-a="review" data-id="${+j.id}">Apply with me</button>${j.url?`<a class="b" style="text-decoration:none" target="_blank" rel="noopener" href="${esc(j.url)}">Open</a>`:""}</div></div>`)})}
+$("#log").onclick=async e=>{const b=e.target.closest("button[data-a]");if(!b)return;b.disabled=true;
+ try{const r=await api("/apply",{method:"POST",body:{job_id:+b.dataset.id,mode:b.dataset.a}});if(r.error)throw new Error(r.error);
+  if(b.dataset.a==="review")openDraft(r);else result(r)}catch(x){bot(x.message)}b.disabled=false};
+function result(r){const m={applied:"Sent from your email.",dry_run:"Dry run: nothing was emailed. Set DRY_RUN=false to send for real.",needs_manual:`${r.note||""} ${r.url||""}`};bot(m[r.status]||r.status)}
+let cur=null;function openDraft(r){cur=r;$("#d_sub").value=r.subject;$("#d_body").value=r.body;
+ $("#dnote").textContent=r.can_email?"This goes from your email with your resume attached.":"No email on this role. Copy this note and apply at the link.";$("#d_send").textContent=r.can_email?"Send application":"Mark as applied";$("#dlg").showModal()}
+$("#d_close").onclick=()=>$("#dlg").close();
+$("#d_send").onclick=async()=>{try{const r=await api(`/applications/${cur.application_id}/send`,{method:"POST",body:{subject:$("#d_sub").value,body:$("#d_body").value}});$("#dlg").close();result(r);if(r.url&&r.status==="needs_manual")window.open(r.url,"_blank","noopener")}catch(x){bot(x.message)}};
+$("#sendf").onsubmit=async e=>{e.preventDefault();const t=$("#msg").value.trim();if(!t)return;$("#msg").value="";add("msg me",esc(t));const w=bot("...");
+ try{const r=await api("/chat",{method:"POST",body:{message:t}});w.textContent=r.reply;cards(r.jobs)}catch(x){w.textContent=x.message}};
+async function loadApps(){const a=await api("/applications");$("#empty").hidden=a.length>0;
+ $("#tbody").innerHTML=a.map(x=>`<tr><td>${x.url?`<a target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.title)}</a>`:esc(x.title)}</td><td>${esc(x.company)}</td>
+ <td><select data-id="${+x.id}">${["draft","dry_run","applied","replied","needs_manual","interview","offer","rejected"].map(s=>`<option ${s===x.status?"selected":""}>${s}</option>`).join("")}</select></td><td><small title="${esc(x.note||"")}">${esc(x.note||x.created)}</small></td></tr>`).join("")}
+$("#tbody").onchange=e=>api(`/applications/${e.target.dataset.id}`,{method:"PATCH",body:{status:e.target.value}});
+$("#a_csvbtn").onclick=async()=>{const r=await api("/contacts",{method:"POST",body:{csv:$("#a_csv").value}});$("#a_csv").value="";$("#a_csvs").textContent=`${r.queued} queued. Autopilot sends them next cycle.`};
+let apOn=false;
+function apRender(a){apOn=a.running;$("#a_btn").textContent=apOn?"Stop autopilot":"Start autopilot";$("#a_state").textContent=`${a.today}/${a.daily_limit} today`;$("#a_log").textContent=(a.log||[]).join("\n")}
+$("#a_btn").onclick=async()=>apRender(await api("/autopilot",{method:"POST",body:{enabled:!apOn,query:$("#a_q").value,locations:$("#a_loc").value,daily_limit:+$("#a_lim").value,min_match:+$("#a_min").value,yc_only:$("#a_yc").checked}}));
+api("/autopilot").then(a=>{$("#a_q").value=a.query;$("#a_loc").value=a.locations;$("#a_lim").value=a.daily_limit;$("#a_min").value=a.min_match;$("#a_yc").checked=a.yc_only;apRender(a)});
+setInterval(()=>api("/autopilot").then(apRender).catch(()=>{}),5000);
+api("/profile").then(fillProfile).catch(()=>{});
+</script></body></html>
