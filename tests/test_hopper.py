@@ -290,3 +290,70 @@ def test_referral_endpoint_and_fallback():
     assert "Priya" in data["body"]
     assert "Acme" in data["subject"]
     assert "Aarav Sharma" in data["body"]
+
+
+def test_resume_extract_profile_parses_links_and_fields():
+    resume_text = (
+        "Aarav Sharma\n"
+        "Bengaluru | +91 9876543210 | aarav@example.com\n"
+        "IILM University - B.Tech CSE\n"
+        "Skills: Python, FastAPI, React, SQL\n"
+    )
+    extra_links = [
+        "https://linkedin.com/in/aarav-sharma",
+        "https://github.com/aaravsharma",
+        "https://aarav.dev",
+    ]
+    prof = llm.extract_profile(resume_text, extra_links=extra_links)
+    assert prof["email"] == "aarav@example.com"
+    assert prof["linkedin"] == "https://linkedin.com/in/aarav-sharma"
+    assert prof["github"] == "https://github.com/aaravsharma"
+    assert prof["portfolio"] == "https://aarav.dev"
+    assert prof["location"] == "Bengaluru"
+    assert "IILM University" in prof["university"]
+    assert "python" in prof["skills"]
+
+
+def test_jobs_fetch_ashby_remotive_and_arbeitnow():
+    class FakeResp:
+        def __init__(self, data):
+            self._data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._data
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            if "ashbyhq.com" in url:
+                return FakeResp({"jobs": [{"id": "a1", "title": "SWE Intern", "location": "Remote", "jobUrl": "https://jobs.ashbyhq.com/x/a1", "descriptionPlain": "Email hiring@x.dev to apply."}]})
+            if "remotive.com" in url:
+                return FakeResp({"jobs": [{"id": 101, "title": "Python Intern", "company_name": "RemCo", "candidate_required_location": "Worldwide", "url": "https://remotive.com/101", "description": "<p>Remote role</p>"}]})
+            if "arbeitnow.com" in url:
+                return FakeResp({"data": [{"slug": "be-intern", "title": "Backend Intern", "company_name": "ArbCo", "location": "", "remote": True, "url": "https://arbeitnow.com/be", "description": "<p>FastAPI role</p>"}]})
+            return FakeResp({"jobs": []} if "greenhouse" in url else [])
+
+    with patch("app.jobs.httpx.AsyncClient", return_value=FakeClient()):
+        fetched = asyncio.run(jobs.fetch_all())
+
+    sources = {j["source"] for j in fetched}
+    assert {"ashby", "remotive", "arbeitnow"}.issubset(sources)
+    ash = next(j for j in fetched if j["source"] == "ashby")
+    assert ash["apply_email"] == "hiring@x.dev"
+
+
+def test_autopilot_run_once_endpoint():
+    _seed_profile()
+    client = TestClient(app)
+    with patch("app.main.autopilot.cycle") as mock_cycle:
+        r = client.post("/api/autopilot/run")
+    assert r.status_code == 200
+    assert r.json()["started"] is True

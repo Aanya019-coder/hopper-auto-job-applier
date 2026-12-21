@@ -29,11 +29,22 @@ async def resume(file: UploadFile = File(...)):
     from pypdf import PdfReader
     open(RESUME, "wb").write(await file.read())
     try:
-        text = "\n".join(p.extract_text() or "" for p in PdfReader(RESUME).pages)
+        reader = PdfReader(RESUME)
+        text = "\n".join(p.extract_text() or "" for p in reader.pages)
+        links = []
+        for page in reader.pages:
+            for annot in page.get("/Annots") or []:
+                try:
+                    obj = annot.get_object()
+                    uri = (obj.get("/A") or {}).get("/URI")
+                    if uri and str(uri) not in links:
+                        links.append(str(uri))
+                except Exception:
+                    pass
     except Exception:
         raise HTTPException(400, "Could not read this PDF")
     if len(text.strip()) < 50: raise HTTPException(400, "No text found in this PDF. Upload a text-based resume.")
-    p = llm.extract_profile(text)
+    p = llm.extract_profile(text, extra_links=links)
     db.run("INSERT INTO profile(id,data,resume_path) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data, resume_path=excluded.resume_path",
            (json.dumps(p), RESUME))
     return p
@@ -126,6 +137,13 @@ def yc_status(): return yc.status
 
 @app.on_event("startup")
 async def _resume_autopilot():
+    if db.q("SELECT COUNT(*) n FROM jobs")[0]["n"] == 0:
+        async def _seed():
+            try:
+                jobs.upsert(await jobs.fetch_all())
+            except Exception as e:
+                print("startup job seed failed:", e)
+        asyncio.create_task(_seed())
     if autopilot.cfg()["enabled"]: autopilot.start()
 
 @app.get("/api/autopilot")
@@ -136,3 +154,9 @@ def ap_set(body: dict):
     c = {**autopilot.cfg(), **body}; autopilot.save(c)
     autopilot.start() if c["enabled"] else autopilot.stop()
     return ap_get()
+
+@app.post("/api/autopilot/run")
+async def ap_run_once():
+    if not profile(): raise HTTPException(400, "upload your resume first")
+    asyncio.create_task(autopilot.cycle())
+    return {"started": True}

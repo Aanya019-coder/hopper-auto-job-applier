@@ -1,4 +1,6 @@
 {
   "greenhouse": ["stripe", "airbnb", "figma", "databricks", "razorpaysoftwareprivatelimited"],
-  "lever": ["spotify", "palantir", "cred"]
+  "lever": ["palantir", "cred"],
+  "ashby": ["linear", "notion", "replit", "perplexity", "supabase"],
+  "public_feeds": ["remotive", "arbeitnow"]
 }

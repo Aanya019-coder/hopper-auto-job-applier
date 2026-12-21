@@ -423,6 +423,7 @@
         <button class="b" id="refresh">Refresh Boards</button>
         <button class="b" id="ycbtn">Scan YC Startups</button>
         <button class="b" id="open_post">+ Paste Hiring Post</button>
+        <button class="b p" id="run_now">⚡ Auto-Apply Matches</button>
       </div>
       <div class="subbar">
         <div class="chips" style="justify-content:flex-start">
@@ -455,6 +456,7 @@
             <div><label for="f_phone">Phone</label><input id="f_phone"></div>
             <div><label for="f_linkedin">LinkedIn URL</label><input id="f_linkedin"></div>
             <div><label for="f_github">GitHub URL</label><input id="f_github"></div>
+            <div><label for="f_portfolio">Portfolio / Website URL</label><input id="f_portfolio"></div>
             <div><label for="f_loc">Current City</label><input id="f_loc"></div>
             <div><label for="f_uni">University / College</label><input id="f_uni"></div>
             <div><label for="f_auth">Authorized to work?</label><select id="f_auth"><option value="">Ask me</option><option>Yes</option><option>No</option></select></div>
@@ -552,6 +554,7 @@
       $("#f_phone").value = p.phone || "";
       $("#f_linkedin").value = p.linkedin || "";
       $("#f_github").value = p.github || "";
+      $("#f_portfolio").value = p.portfolio || "";
       $("#f_loc").value = p.location || "";
       $("#f_uni").value = p.university || "";
       $("#f_auth").value = p.authorized || "";
@@ -576,7 +579,7 @@
       const p = {
         ...(window._p || {}),
         name: $("#f_name").value, phone: $("#f_phone").value, linkedin: $("#f_linkedin").value,
-        github: $("#f_github").value, location: $("#f_loc").value, university: $("#f_uni").value,
+        github: $("#f_github").value, portfolio: $("#f_portfolio").value, location: $("#f_loc").value, university: $("#f_uni").value,
         authorized: $("#f_auth").value, sponsorship: $("#f_spons").value,
         cities: list($("#f_cities").value), roles: list($("#f_roles").value),
         skills: list($("#f_skills").value), summary: $("#f_summary").value
@@ -737,17 +740,32 @@
 
     // Feed / Job Drops
     let feedYC = false;
+    let autoSeeded = false;
     async function loadFeed() {
       const q = $("#fq").value.trim();
       $("#fstate").textContent = "Loading...";
       try {
-        const rows = await api(`/jobs?q=${encodeURIComponent(q)}&yc_only=${feedYC}`);
+        let rows = await api(`/jobs?q=${encodeURIComponent(q)}&yc_only=${feedYC}`);
+        if (!rows.length && !q && !feedYC && !autoSeeded) {
+          autoSeeded = true;
+          $("#fstate").textContent = "Fetching live job boards for the first time...";
+          await api("/jobs/refresh", { method: "POST" });
+          rows = await api(`/jobs?q=&yc_only=false`);
+        }
         $("#feed_grid").innerHTML = rows.length
           ? rows.map(renderJobCard).join("")
           : '<p><small>No jobs found yet. Tap "Refresh Boards" or "Scan YC Startups" above.</small></p>';
         $("#fstate").textContent = `${rows.length} roles shown`;
       } catch (x) { $("#fstate").textContent = x.message; }
     }
+    $("#run_now").onclick = async () => {
+      $("#run_now").disabled = true;
+      try {
+        await api("/autopilot/run", { method: "POST" });
+        $("#fstate").textContent = "Auto-apply cycle started! Check Tracker or Autopilot log for live updates.";
+      } catch (x) { $("#fstate").textContent = x.message; }
+      $("#run_now").disabled = false;
+    };
     $("#fsearch").onclick = loadFeed;
     $("#fq").onkeydown = e => { if (e.key === "Enter") loadFeed(); };
     document.querySelectorAll(".fchip").forEach(c => c.onclick = () => {

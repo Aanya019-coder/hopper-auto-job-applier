@@ -128,32 +128,95 @@ def _ask(system, user, max_tokens=900):
     raise RuntimeError("No LLM provider configured")
 
 
-def extract_profile(text):
+URL_RX = re.compile(r"(?:https?://[^\s<>()\"'\]]+|(?:www\.)?(?:linkedin\.com/in|github\.com)/[a-zA-Z0-9_.-]+)", re.I)
+PHONE_RX = re.compile(r"(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{3,5}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}")
+CITY_HINTS = ["Bengaluru", "Bangalore", "Mumbai", "Delhi", "New Delhi", "Hyderabad", "Pune", "Chennai", "Noida", "Gurugram", "Gurgaon", "Kolkata", "Remote"]
+
+
+def _normalize_url(u):
+    u = (u or "").strip().rstrip(".,;)")
+    if not u:
+        return ""
+    if not re.match(r"^https?://", u, re.I):
+        u = "https://" + u.lstrip("/")
+    return u
+
+
+def _extract_links(text, extra_links=None):
+    found = []
+    for raw in list(extra_links or []) + URL_RX.findall(text or ""):
+        u = _normalize_url(raw)
+        if u and u not in found:
+            found.append(u)
+    linkedin = next((u for u in found if "linkedin.com/" in u.lower()), "")
+    github = next((u for u in found if "github.com/" in u.lower()), "")
+    portfolio = next(
+        (
+            u for u in found
+            if "linkedin.com/" not in u.lower()
+            and "github.com/" not in u.lower()
+            and not any(bad in u.lower() for bad in ("w3.org", "schemas.", "creativecommons.org", "mailto:"))
+        ),
+        "",
+    )
+    return {"linkedin": linkedin, "github": github, "portfolio": portfolio, "links": found}
+
+
+def extract_profile(text, extra_links=None):
+    links_info = _extract_links(text, extra_links)
+    combined_text = text or ""
+    if extra_links:
+        combined_text += "\nLinks: " + ", ".join(links_info["links"])
+
+    llm_data = {}
     if _provider()[0]:
         try:
             d = _json(
                 _ask(
                     "Extract a candidate profile from this resume. Reply with JSON only: "
-                    "{name,email,phone,education,skills:[...],roles:[target roles inferred from resume],cities:[],summary(2 sentences)}",
-                    text[:8000],
+                    "{name,email,phone,linkedin,github,portfolio,location,university,education,skills:[...],roles:[target roles inferred from resume],cities:[],summary(2 sentences)}",
+                    combined_text[:8000],
                 )
             )
             if d and (d.get("name") or d.get("email") or d.get("skills")):
-                return d
+                llm_data = d
         except Exception as e:
             print("extract_profile failed:", e)
-    email = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
-    low = text.lower()
-    return {
-        "name": (text.strip().splitlines() or [""])[0][:60],
+
+    email = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", combined_text)
+    phone = PHONE_RX.search(combined_text)
+    low = combined_text.lower()
+    uni_line = next(
+        (
+            ln.strip()[:100]
+            for ln in combined_text.splitlines()
+            if re.search(r"\b(university|institute|college|iit|nit|iiit|bits)\b", ln, re.I)
+        ),
+        "",
+    )
+    city = next((c for c in CITY_HINTS if re.search(rf"\b{re.escape(c)}\b", combined_text, re.I)), "")
+
+    fallback = {
+        "name": (combined_text.strip().splitlines() or [""])[0][:60],
         "email": email.group(0) if email else "",
-        "phone": "",
-        "education": "",
+        "phone": phone.group(0).strip() if phone else "",
+        "linkedin": links_info["linkedin"],
+        "github": links_info["github"],
+        "portfolio": links_info["portfolio"],
+        "location": city,
+        "university": uni_line,
+        "education": uni_line,
         "skills": [s for s in SKILLS if s in low],
         "roles": [],
-        "cities": [],
+        "cities": [city] if city else [],
         "summary": "",
     }
+    if not llm_data:
+        return fallback
+    for k, v in fallback.items():
+        if not llm_data.get(k) and v:
+            llm_data[k] = v
+    return llm_data
 
 
 def extract_post(text):
