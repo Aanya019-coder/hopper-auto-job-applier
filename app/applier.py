@@ -46,7 +46,7 @@ def send(app_id):
         if os.getenv("DRY_RUN", "true").lower() != "false":
             note = "Dry run: draft saved (set DRY_RUN=false to email)"
         else:
-            note = "SMTP_USER / SMTP_PASS missing — draft saved only"
+            note = "Connect Gmail (or set SMTP_USER / SMTP_PASS) — draft saved only"
     db.run("UPDATE applications SET msgid=?, last_sent=CURRENT_TIMESTAMP WHERE id=?", (mid, app_id))
     _set(app_id, status, note)
     return {"application_id": app_id, "status": status, "note": note, "to_email": job["apply_email"],

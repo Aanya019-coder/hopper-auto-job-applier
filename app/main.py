@@ -2,10 +2,10 @@ import asyncio, hashlib, json, os
 from typing import Optional
 from dotenv import load_dotenv
 load_dotenv()
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
-from . import applier, db, jobs, llm, matching, yc, autopilot
+from . import applier, db, gmail_oauth, jobs, llm, matching, yc, autopilot
 
 db.init()
 app = FastAPI(title="Hopper")
@@ -178,3 +178,35 @@ async def ap_run_once():
     if not profile(): raise HTTPException(400, "upload your resume first")
     asyncio.create_task(autopilot.cycle())
     return {"started": True}
+
+def _gmail_redirect_uri(request: Request):
+    env_uri = (os.getenv("GOOGLE_REDIRECT_URI") or "").strip()
+    if env_uri: return env_uri
+    uri = str(request.url_for("gmail_callback"))
+    if request.headers.get("x-forwarded-proto") == "https" and uri.startswith("http://"):
+        uri = "https://" + uri[7:]
+    return uri
+
+@app.get("/api/gmail/status")
+def gmail_status():
+    return gmail_oauth.status()
+
+@app.get("/api/gmail/login")
+def gmail_login(request: Request):
+    if not gmail_oauth.get_client_config():
+        raise HTTPException(400, "Google OAuth client not configured")
+    return RedirectResponse(gmail_oauth.auth_url(_gmail_redirect_uri(request)))
+
+@app.get("/api/gmail/callback", name="gmail_callback")
+def gmail_callback(request: Request, code: str = "", error: str = ""):
+    if error:
+        raise HTTPException(400, f"Google OAuth error: {error}")
+    if not code:
+        raise HTTPException(400, "Missing OAuth code")
+    gmail_oauth.exchange_code(code, _gmail_redirect_uri(request))
+    return RedirectResponse("/")
+
+@app.post("/api/gmail/disconnect")
+def gmail_disconnect():
+    gmail_oauth.disconnect()
+    return gmail_oauth.status()

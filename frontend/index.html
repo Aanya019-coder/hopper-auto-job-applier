@@ -381,6 +381,7 @@
         </div>
       </div>
       <div class="status-pills">
+        <button class="pill-btn" id="hdr_gmail"><span class="dot" id="gm_dot"></span><span id="gm_lbl">Connect Gmail</span></button>
         <button class="pill-btn" id="hdr_resume"><span class="dot" id="res_dot"></span><span id="res_lbl">Upload Resume</span></button>
         <button class="pill-btn" id="hdr_ap"><span class="dot" id="ap_dot"></span><span id="ap_lbl">Autopilot Off</span></button>
       </div>
@@ -946,6 +947,23 @@
     });
     setInterval(() => api("/autopilot").then(apRender).catch(() => {}), 5000);
     api("/profile").then(fillProfile).catch(() => {});
+
+    // Gmail OAuth Status
+    let gmConnected = false;
+    function gmRender(s) {
+      gmConnected = !!s.connected;
+      $("#gm_dot").classList.toggle("on", gmConnected);
+      $("#gm_lbl").textContent = gmConnected ? `Gmail: ${s.email || "Connected"}` : (s.configured ? "Connect Gmail" : "Gmail Not Set");
+      $("#hdr_gmail").title = gmConnected ? "Click to disconnect Gmail" : "Connect Gmail with Google OAuth";
+    }
+    $("#hdr_gmail").onclick = async () => {
+      if (gmConnected) {
+        if (confirm("Disconnect Gmail OAuth?")) gmRender(await api("/gmail/disconnect", { method: "POST" }));
+      } else {
+        window.location.href = "/api/gmail/login";
+      }
+    };
+    api("/gmail/status").then(gmRender).catch(() => {});
   </script>
 </body>
 </html>

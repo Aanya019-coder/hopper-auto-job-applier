@@ -5,7 +5,7 @@ import imaplib
 import os
 import re
 from email.utils import parseaddr
-from . import db
+from . import db, gmail_oauth
 
 GENERIC = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me"}
 POS = re.compile(r"interview|schedule|availability|next steps|assessment|take-home|quick call|chat with", re.I)
@@ -38,10 +38,31 @@ def _body(m):
     return "\n".join(parts)[:4000]
 
 
-def check(days=14):
-    user, pw = os.getenv("SMTP_USER"), os.getenv("SMTP_PASS")
-    if not (user and pw):
+def _process_message(sender, subj, body, my_email, by_addr, by_dom):
+    if is_bounce(sender, subj):
+        bounced_to = extract_bounced_recipient(body + " " + subj, by_addr)
+        if bounced_to and bounced_to in by_addr:
+            a = by_addr[bounced_to]
+            db.run(
+                "UPDATE applications SET status='needs_manual', note=?, updated=CURRENT_TIMESTAMP WHERE id=? AND status='applied'",
+                (f"Bounced email to {bounced_to}", a["id"]),
+            )
+            return 1
         return 0
+    if not sender or (my_email and sender == my_email.lower()):
+        return 0
+    a = by_addr.get(sender) or by_dom.get(sender.split("@")[-1])
+    if not a:
+        return 0
+    status = classify(subj + " " + body)
+    db.run(
+        "UPDATE applications SET status=?, note=?, updated=CURRENT_TIMESTAMP WHERE id=? AND status='applied'",
+        (status, f"Reply from {sender}", a["id"]),
+    )
+    return 1
+
+
+def check(days=14):
     apps = db.q(
         """SELECT a.id, a.msgid, a.subject, LOWER(j.apply_email) em FROM applications a JOIN jobs j ON j.id=a.job_id
            WHERE a.status='applied' AND COALESCE(j.apply_email,'')!=''"""
@@ -51,6 +72,20 @@ def check(days=14):
     by_addr = {a["em"]: a for a in apps}
     by_dom = {a["em"].split("@")[-1]: a for a in apps if a["em"].split("@")[-1] not in GENERIC}
     n = 0
+
+    if gmail_oauth.is_connected():
+        my_email = (gmail_oauth.get_tokens() or {}).get("email", "")
+        try:
+            for item in gmail_oauth.list_recent_messages(days=days):
+                sender = parseaddr(item.get("from", ""))[1].lower()
+                n += _process_message(sender, item.get("subject", ""), item.get("body", ""), my_email, by_addr, by_dom)
+        except Exception as e:
+            print("gmail oauth check failed:", e)
+        return n
+
+    user, pw = os.getenv("SMTP_USER"), os.getenv("SMTP_PASS")
+    if not (user and pw):
+        return 0
     try:
         M = imaplib.IMAP4_SSL("imap.gmail.com")
         M.login(user, pw)
@@ -62,27 +97,7 @@ def check(days=14):
             sender = parseaddr(msg.get("From", ""))[1].lower()
             subj = str(msg.get("Subject", ""))
             body = _body(msg)
-            if is_bounce(sender, subj):
-                bounced_to = extract_bounced_recipient(body + " " + subj, by_addr)
-                if bounced_to and bounced_to in by_addr:
-                    a = by_addr[bounced_to]
-                    db.run(
-                        "UPDATE applications SET status='needs_manual', note=?, updated=CURRENT_TIMESTAMP WHERE id=? AND status='applied'",
-                        (f"Bounced email to {bounced_to}", a["id"]),
-                    )
-                    n += 1
-                continue
-            if not sender or sender == user.lower():
-                continue
-            a = by_addr.get(sender) or by_dom.get(sender.split("@")[-1])
-            if not a:
-                continue
-            status = classify(subj + " " + body)
-            db.run(
-                "UPDATE applications SET status=?, note=?, updated=CURRENT_TIMESTAMP WHERE id=? AND status='applied'",
-                (status, f"Reply from {sender}", a["id"]),
-            )
-            n += 1
+            n += _process_message(sender, subj, body, user, by_addr, by_dom)
         M.logout()
     except Exception as e:
         print("imap check failed:", e)

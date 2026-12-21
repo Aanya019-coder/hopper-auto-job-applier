@@ -1,5 +1,6 @@
 # Runtime data, secrets, resumes, and screenshots (AGENTS.md Rule 9)
 .env
+client_secret*.json
 data/
 *.db
 *.sqlite

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app import applier, autoapply, db, followups, jobs, llm, matching, replies, yc
+from app import applier, autoapply, db, followups, gmail_oauth, jobs, llm, mailer, matching, replies, yc
 from app.main import app
 
 
@@ -363,3 +363,50 @@ def test_autopilot_run_once_endpoint():
         r = client.post("/api/autopilot/run")
     assert r.status_code == 200
     assert r.json()["started"] is True
+
+
+def test_gmail_oauth_flow_mailer_and_replies(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-cid")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-csec")
+    monkeypatch.setenv("DRY_RUN", "false")
+
+    client = TestClient(app)
+    st = client.get("/api/gmail/status").json()
+    assert st["configured"] is True
+    assert st["connected"] is False
+
+    login_resp = client.get("/api/gmail/login", follow_redirects=False)
+    assert login_resp.status_code in (302, 307)
+    assert "accounts.google.com" in login_resp.headers["location"]
+    assert "test-cid" in login_resp.headers["location"]
+
+    # Simulate OAuth token stored in kv
+    gmail_oauth.save_tokens({
+        "access_token": "tok123",
+        "refresh_token": "ref123",
+        "expires_at": 9999999999,
+        "email": "student@gmail.com",
+    })
+    assert client.get("/api/gmail/status").json()["connected"] is True
+
+    # Send via mocked Gmail API
+    with patch("app.gmail_oauth.send_raw_message", return_value={"id": "msg1"}) as mock_send:
+        status, _ = mailer.send("hr@acme.com", "Application", "Hello!", sender_name="Aarav")
+    assert status == "applied"
+    assert mock_send.called
+
+    # Scan replies via mocked Gmail API
+    jid = db.run(
+        "INSERT INTO jobs(source,ext_id,company,title,location,url,description,apply_email) VALUES('post','g_o','Acme','SWE','Remote','','Desc','hr@acme.com')"
+    )
+    db.run(
+        "INSERT INTO applications(job_id,status,subject,body,msgid,last_sent,followups) VALUES(?,'applied','Subj','Body','<m1>',datetime('now'),0)",
+        (jid,),
+    )
+    with patch("app.gmail_oauth.list_recent_messages", return_value=[{"from": "hr@acme.com", "subject": "Interview invite", "body": "Let's schedule a quick call"}]):
+        n = replies.check()
+    assert n == 1
+    assert db.q("SELECT status FROM applications WHERE job_id=?", (jid,))[0]["status"] == "interview"
+
+    # Disconnect
+    assert client.post("/api/gmail/disconnect").json()["connected"] is False
