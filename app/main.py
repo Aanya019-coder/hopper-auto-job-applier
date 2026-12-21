@@ -14,6 +14,7 @@ RESUME = "data/resume.pdf"
 class Chat(BaseModel): message: str
 class Apply(BaseModel): job_id: int; mode: str = "review"
 class Referral(BaseModel): job_id: int; contact_name: str = ""
+class ReferralSend(BaseModel): to_email: str; subject: str; body: str
 class Post(BaseModel): text: str
 class Edit(BaseModel): subject: Optional[str] = None; body: Optional[str] = None; status: Optional[str] = None
 
@@ -111,8 +112,25 @@ def referral(r: Referral):
     if not job: raise HTTPException(404, "job not found")
     p = profile()
     if not p: raise HTTPException(400, "upload your resume first")
-    d = llm.draft_referral(job, p, r.contact_name)
-    return {"job_id": r.job_id, "company": job["company"], "title": job["title"], "url": job["url"], **d}
+    contact = (db.q(
+        "SELECT apply_email, location FROM jobs WHERE source='contact' AND LOWER(company)=LOWER(?) AND COALESCE(apply_email,'')!='' ORDER BY id DESC LIMIT 1",
+        (job["company"],),
+    ) or [None])[0]
+    to_email = (contact["apply_email"] if contact else "") or (job["apply_email"] or "")
+    contact_name = r.contact_name or (contact["location"] if contact else "")
+    d = llm.draft_referral(job, p, contact_name)
+    return {"job_id": r.job_id, "company": job["company"], "title": job["title"], "url": job["url"],
+            "to_email": to_email, "contact_name": contact_name, **d}
+
+@app.post("/api/referral/send")
+def referral_send(r: ReferralSend):
+    from . import followups, mailer
+    if "@" not in (r.to_email or ""): raise HTTPException(400, "Enter a valid recipient email")
+    if followups.cap_left() <= 0: raise HTTPException(429, "Daily email cap reached")
+    p, resume = applier._profile()
+    status, _ = mailer.send(r.to_email.strip(), r.subject, r.body, resume, p.get("name", ""))
+    note = "Referral email sent!" if status == "applied" else "Dry run: referral drafted (set DRY_RUN=false & SMTP creds to send)"
+    return {"status": status, "note": note, "to_email": r.to_email.strip()}
 
 @app.post("/api/applications/{app_id}/send")
 def send(app_id: int, e: Optional[Edit] = None):

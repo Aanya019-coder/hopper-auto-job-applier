@@ -283,13 +283,19 @@ def test_referral_endpoint_and_fallback():
     _seed_profile()
     client = TestClient(app)
     r_post = client.post("/api/posts", json={"text": "Backend Intern at Acme Bengaluru"}).json()
+    client.post("/api/contacts", json={"csv": "priya@acme.com, Priya, Acme, Engineer"})
 
-    resp = client.post("/api/referral", json={"job_id": r_post["job_id"], "contact_name": "Priya"})
+    resp = client.post("/api/referral", json={"job_id": r_post["job_id"]})
     assert resp.status_code == 200
     data = resp.json()
+    assert data["to_email"] == "priya@acme.com"
     assert "Priya" in data["body"]
     assert "Acme" in data["subject"]
     assert "Aarav Sharma" in data["body"]
+
+    send_resp = client.post("/api/referral/send", json={"to_email": "priya@acme.com", "subject": data["subject"], "body": data["body"]})
+    assert send_resp.status_code == 200
+    assert send_resp.json()["status"] == "dry_run"
 
 
 def test_resume_extract_profile_parses_links_and_fields():

@@ -494,12 +494,17 @@
   <dialog id="dlg">
     <h3 id="dtitle">Review before sending</h3>
     <p><small id="dnote"></small></p>
+    <div id="d_to_wrap" hidden>
+      <label for="d_to">Recipient Email</label>
+      <input id="d_to" placeholder="person@company.com (from your Contacts or enter manually)">
+    </div>
     <label for="d_sub">Subject</label><input id="d_sub">
     <label for="d_body">Message</label><textarea id="d_body" rows="9"></textarea>
     <p style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:0">
       <button class="b p" id="d_send">Send application</button>
-      <button class="b" id="d_copy" hidden>Copy Note</button>
-      <a class="b" id="d_gmail" target="_blank" rel="noopener" hidden>Open in Gmail</a>
+      <button class="b p" id="d_refsend" hidden>Send via Hopper</button>
+      <button class="b" id="d_copy">Copy Note</button>
+      <a class="b" id="d_gmail" target="_blank" rel="noopener">Open in Gmail</a>
       <button class="b" id="d_close">Close</button>
     </p>
   </dialog>
@@ -672,8 +677,14 @@
       try {
         const r = await api("/apply", { method: "POST", body: { job_id: +b.dataset.id, mode: b.dataset.a } });
         if (r.error) throw new Error(r.error);
-        if (b.dataset.a === "review") openDraftModal(r);
-        else notifyFn(formatApplyResult(r));
+        if (b.dataset.a === "review") {
+          openDraftModal(r);
+        } else {
+          notifyFn(formatApplyResult(r));
+          if (r.status === "dry_run" || r.status === "needs_manual") {
+            openDraftModal({ ...r, can_email: !!r.to_email });
+          }
+        }
       } catch (x) { notifyFn(x.message); }
       b.disabled = false;
     }
@@ -681,7 +692,7 @@
     function formatApplyResult(r) {
       const m = {
         applied: "Application sent from your email.",
-        dry_run: "Dry run: draft saved (set DRY_RUN=false in Render to send real emails).",
+        dry_run: r.note || "Dry run: draft saved (set DRY_RUN=false in Render to send real emails).",
         needs_manual: `${r.note || "Open link to apply manually."} ${r.url || ""}`
       };
       return m[r.status] || r.status;
@@ -692,31 +703,50 @@
 
     // Modal (Apply Draft / Referral)
     let curDraft = null;
+    function syncGmailLink() {
+      const to = ($("#d_to").value || "").trim();
+      const su = $("#d_sub").value || "";
+      const body = $("#d_body").value || "";
+      $("#d_gmail").href = `https://mail.google.com/mail/?view=cm&fs=1${to ? "&to=" + encodeURIComponent(to) : ""}&su=${encodeURIComponent(su)}&body=${encodeURIComponent(body)}`;
+    }
+    $("#d_to").oninput = syncGmailLink;
+    $("#d_sub").oninput = syncGmailLink;
+    $("#d_body").oninput = syncGmailLink;
+
     function openDraftModal(r) {
       curDraft = r;
-      $("#dtitle").textContent = "Review before sending";
-      $("#dnote").textContent = r.can_email
+      $("#dtitle").textContent = r.status === "dry_run" ? "Draft Saved (Dry Run)" : "Review before sending";
+      $("#dnote").textContent = r.note || (r.can_email
         ? "This goes from your email with your resume attached."
-        : "No email on this role. Copy this note and apply at the link.";
+        : "No email on this role. Copy this note and apply at the link.");
+      $("#d_to_wrap").hidden = !r.to_email;
+      $("#d_to").value = r.to_email || "";
       $("#d_sub").value = r.subject || "";
       $("#d_body").value = r.body || "";
       $("#d_send").hidden = false;
-      $("#d_send").textContent = r.can_email ? "Send application" : "Mark as applied";
-      $("#d_copy").hidden = true;
-      $("#d_gmail").hidden = true;
+      $("#d_send").textContent = r.can_email ? "Send application" : "Open Apply Link";
+      $("#d_refsend").hidden = true;
+      $("#d_copy").hidden = false;
+      $("#d_gmail").hidden = !r.can_email;
+      syncGmailLink();
       $("#dlg").showModal();
     }
 
     function openReferralModal(r) {
       curDraft = null;
       $("#dtitle").textContent = `Ask Referral · ${r.company}`;
-      $("#dnote").textContent = "Send this short note to an employee at the company on LinkedIn or Gmail.";
+      $("#dnote").textContent = r.to_email
+        ? `Matched email (${r.to_email}) from your Contacts/Job post. Edit or send below.`
+        : "No public referral email found (Hopper never guesses emails). Paste an employee email or open in Gmail/LinkedIn.";
+      $("#d_to_wrap").hidden = false;
+      $("#d_to").value = r.to_email || "";
       $("#d_sub").value = r.subject || "";
       $("#d_body").value = r.body || "";
       $("#d_send").hidden = true;
+      $("#d_refsend").hidden = false;
       $("#d_copy").hidden = false;
       $("#d_gmail").hidden = false;
-      $("#d_gmail").href = `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(r.subject || "")}&body=${encodeURIComponent(r.body || "")}`;
+      syncGmailLink();
       $("#dlg").showModal();
     }
 
@@ -725,6 +755,20 @@
       await navigator.clipboard.writeText(`${$("#d_sub").value}\n\n${$("#d_body").value}`);
       $("#d_copy").textContent = "Copied!";
       setTimeout(() => $("#d_copy").textContent = "Copy Note", 1200);
+    };
+    $("#d_refsend").onclick = async () => {
+      const to = ($("#d_to").value || "").trim();
+      if (!to) { $("#dnote").textContent = "Enter a recipient email first, or use Copy Note / Open in Gmail."; return; }
+      $("#d_refsend").disabled = true;
+      try {
+        const res = await api("/referral/send", {
+          method: "POST",
+          body: { to_email: to, subject: $("#d_sub").value, body: $("#d_body").value }
+        });
+        $("#dlg").close();
+        bot(res.note || "Referral processed.");
+      } catch (x) { $("#dnote").textContent = x.message; }
+      $("#d_refsend").disabled = false;
     };
     $("#d_send").onclick = async () => {
       try {
@@ -814,8 +858,10 @@
     };
 
     // Tracker
+    let trackedApps = [];
     async function loadApps() {
       const a = await api("/applications");
+      trackedApps = a;
       $("#empty").hidden = a.length > 0;
       const counts = { total: a.length, applied: 0, active: 0, manual: 0 };
       a.forEach(x => {
@@ -834,13 +880,33 @@
             <strong>${x.url ? `<a target="_blank" rel="noopener" style="color:var(--ink)" href="${esc(x.url)}">${esc(x.title)}</a>` : esc(x.title)}</strong>
             <div class="company-line">${esc(x.company)} · ${esc(x.note || x.created)}</div>
           </div>
-          <select data-id="${+x.id}">
-            ${["draft", "dry_run", "applied", "replied", "needs_manual", "interview", "offer", "rejected"]
-              .map(s => `<option ${s === x.status ? "selected" : ""}>${s}</option>`).join("")}
-          </select>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button class="b" data-view="${+x.id}">View Email</button>
+            <select data-id="${+x.id}">
+              ${["draft", "dry_run", "applied", "replied", "needs_manual", "interview", "offer", "rejected"]
+                .map(s => `<option ${s === x.status ? "selected" : ""}>${s}</option>`).join("")}
+            </select>
+          </div>
         </div>`).join("");
     }
-    $("#applist").onchange = e => api(`/applications/${e.target.dataset.id}`, { method: "PATCH", body: { status: e.target.value } });
+    $("#applist").onclick = e => {
+      const b = e.target.closest("button[data-view]");
+      if (!b) return;
+      const item = trackedApps.find(x => x.id === +b.dataset.view);
+      if (item) openDraftModal({
+        application_id: item.id,
+        status: item.status,
+        note: item.note,
+        subject: item.subject,
+        body: item.body,
+        to_email: item.apply_email,
+        can_email: !!item.apply_email,
+        url: item.url
+      });
+    };
+    $("#applist").onchange = e => {
+      if (e.target.tagName === "SELECT") api(`/applications/${e.target.dataset.id}`, { method: "PATCH", body: { status: e.target.value } });
+    };
 
     // Autopilot & Contacts
     $("#a_csvbtn").onclick = async () => {

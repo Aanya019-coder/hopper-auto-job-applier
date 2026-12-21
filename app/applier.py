@@ -41,9 +41,16 @@ def send(app_id):
     if followups.cap_left() <= 0:
         return {"application_id": app_id, "status": "draft", "note": "Daily email cap reached", "subject": a["subject"], "body": a["body"]}
     status, mid = mailer.send(job["apply_email"], a["subject"], a["body"], resume, profile.get("name", ""))
+    note = None
+    if status == "dry_run":
+        if os.getenv("DRY_RUN", "true").lower() != "false":
+            note = "Dry run: draft saved (set DRY_RUN=false to email)"
+        else:
+            note = "SMTP_USER / SMTP_PASS missing — draft saved only"
     db.run("UPDATE applications SET msgid=?, last_sent=CURRENT_TIMESTAMP WHERE id=?", (mid, app_id))
-    _set(app_id, status)
-    return {"application_id": app_id, "status": status, "subject": a["subject"], "body": a["body"]}
+    _set(app_id, status, note)
+    return {"application_id": app_id, "status": status, "note": note, "to_email": job["apply_email"],
+            "url": job["url"], "subject": a["subject"], "body": a["body"]}
 
 def update(app_id, subject=None, body=None, status=None):
     if subject is not None or body is not None:
@@ -54,5 +61,5 @@ def _set(app_id, status, note=None):
     db.run("UPDATE applications SET status=?, note=COALESCE(?,note), updated=CURRENT_TIMESTAMP WHERE id=?", (status, note, app_id))
 
 def listing():
-    return db.q("""SELECT a.id, a.status, a.note, a.created, j.title, j.company, j.url FROM applications a
+    return db.q("""SELECT a.id, a.status, a.note, a.subject, a.body, a.created, j.title, j.company, j.url, j.apply_email FROM applications a
                    JOIN jobs j ON j.id=a.job_id ORDER BY a.id DESC""")

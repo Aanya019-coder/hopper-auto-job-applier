@@ -234,9 +234,12 @@ def extract_post(text):
         except Exception as e:
             print("extract_post failed:", e)
     email = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
+    first_line = (text.strip().splitlines() or ["Role"])[0][:80]
+    m_co = re.search(r"\bat\s+([A-Z][A-Za-z0-9&._-]{1,40})", first_line)
+    company = m_co.group(1) if m_co else "Unknown"
     return {
-        "company": "Unknown",
-        "title": (text.strip().splitlines() or ["Role"])[0][:80],
+        "company": company,
+        "title": first_line,
         "location": "",
         "apply_email": email.group(0) if email else None,
         "description": text,
