@@ -222,6 +222,37 @@ def draft(job, profile):
     }
 
 
+def draft_referral(job, profile, contact_name=""):
+    """Draft a short, honest referral request note using only profile facts."""
+    if _provider()[0]:
+        try:
+            d = _json(
+                _ask(
+                    "Write a warm, concise referral request note (under 90 words) from a fresher/intern candidate "
+                    "to an employee at the company. Use ONLY facts in the profile, no fluff or invented projects. "
+                    "Reply with JSON only: {subject, body}.",
+                    f"CONTACT: {contact_name or 'there'}\nPROFILE: {json.dumps(profile)}\n"
+                    f"JOB: {job['title']} at {job['company']} ({job.get('location') or ''})\n"
+                    f"{(job.get('description') or '')[:1500]}",
+                )
+            )
+            if d.get("subject") and d.get("body"):
+                return d
+        except Exception as e:
+            print("draft_referral failed:", e)
+    name = profile.get("name", "")
+    skills = ", ".join((profile.get("skills") or [])[:5])
+    who = contact_name.strip() or "there"
+    return {
+        "subject": f"Quick referral request: {job['title']} at {job['company']}",
+        "body": (
+            f"Hi {who},\n\nI noticed the {job['title']} opening at {job['company']} and would love to be considered. "
+            f"I work with {skills} and have attached my resume for quick context.\n\n"
+            f"If you're open to referring me, I'd really appreciate it!\n\nThanks,\n{name}"
+        ),
+    }
+
+
 def followup(a, profile, n):
     name = profile.get("name", "")
     if _provider()[0]:

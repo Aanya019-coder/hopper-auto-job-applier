@@ -13,6 +13,7 @@ RESUME = "data/resume.pdf"
 
 class Chat(BaseModel): message: str
 class Apply(BaseModel): job_id: int; mode: str = "review"
+class Referral(BaseModel): job_id: int; contact_name: str = ""
 class Post(BaseModel): text: str
 class Edit(BaseModel): subject: Optional[str] = None; body: Optional[str] = None; status: Optional[str] = None
 
@@ -92,6 +93,15 @@ def chat(c: Chat):
 
 @app.post("/api/apply")
 def apply(a: Apply): return applier.apply(a.job_id, a.mode)
+
+@app.post("/api/referral")
+def referral(r: Referral):
+    job = (db.q("SELECT * FROM jobs WHERE id=?", (r.job_id,)) or [None])[0]
+    if not job: raise HTTPException(404, "job not found")
+    p = profile()
+    if not p: raise HTTPException(400, "upload your resume first")
+    d = llm.draft_referral(job, p, r.contact_name)
+    return {"job_id": r.job_id, "company": job["company"], "title": job["title"], "url": job["url"], **d}
 
 @app.post("/api/applications/{app_id}/send")
 def send(app_id: int, e: Optional[Edit] = None):

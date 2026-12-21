@@ -277,3 +277,16 @@ def test_llm_provider_switching_and_no_tools_mode(monkeypatch: pytest.MonkeyPatc
 
     # Bad JSON from weak model falls back cleanly without crashing
     assert llm._json("not json at all") == {}
+
+
+def test_referral_endpoint_and_fallback():
+    _seed_profile()
+    client = TestClient(app)
+    r_post = client.post("/api/posts", json={"text": "Backend Intern at Acme Bengaluru"}).json()
+
+    resp = client.post("/api/referral", json={"job_id": r_post["job_id"], "contact_name": "Priya"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "Priya" in data["body"]
+    assert "Acme" in data["subject"]
+    assert "Aarav Sharma" in data["body"]
